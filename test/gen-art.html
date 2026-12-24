@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8"><title>시안용 배경 생성</title></head>
+<body><pre id="out"></pre>
+<script src="../data/monsters.js"></script>
+<script src="../data/dungeons.js"></script>
+<script src="../data/dungeon-art.js"></script>
+<script src="../data/status.js"></script>
+<script src="../data/status-icons.js"></script>
+<script src="../data/ui-icons.js"></script>
+<script src="../js/core/rng.js"></script>
+<script src="../js/ui/icons.js"></script>
+<script src="../js/ui/dungeon-art.js"></script>
+<script>
+  // 캔버스 시안에 붙여 넣을 배경 SVG 와 던전 몬스터 정보를 한 줄씩 출력 (탭 구분)
+  const out = [];
+  const art = (key, id, variant, room, seed) => out.push(['ART', key, G.art.dungeon(id, { w: '100%', h: '100%', variant, room, seed })].join('\t'));
+  for (const id of Object.keys(DATA.dungeons)) {
+    art(`${id}:stage`, id, 'stage', null, 7);
+    const d = DATA.dungeons[id], m = k => DATA.monsters[k] ? [DATA.monsters[k].icon, DATA.monsters[k].name] : ['?', k];
+    out.push(['MON', id, JSON.stringify({ monsters: d.monsters.map(m), elites: d.elites.map(m), boss: m(d.boss) })].join('\t'));
+  }
+  art('d3:map', 'd3', 'map', null, 7);
+  art('d1:room:battle', 'd1', 'room', 'battle', 7);
+  const ids = Object.keys(DATA.dungeons);
+  G.art.ROOM_TYPES.forEach((room, i) => art(`thumb:${room}`, ids[i % ids.length], 'room', room, 11));
+  // 잉크 아이콘 묶음 + 시안에 쓰는 상태 아이콘 (ART:status:id:턴)
+  out.push(['ART', 'sprite', G.icons.sprite()].join('\t'));
+  [['poison', 3], ['sleep', 1], ['weak', 2], ['fortify', 2], ['well_fed', 4], ['curse', null], ['valor', 2]].forEach(([id, t]) =>
+    out.push(['ART', `status:${id}:${t}`, G.icons.status(id, 26, t)].join('\t')));
+  document.getElementById('out').textContent = out.join('\n');
+</script>
+</body></html>

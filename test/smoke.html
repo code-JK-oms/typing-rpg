@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8"><title>엔진 스모크 테스트</title></head>
+<body>
+<pre id="out">실행 전</pre>
+<script>
+  window.__errors = [];
+  window.addEventListener('error', e => window.__errors.push(e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+</script>
+<script src="../data/rarities.js"></script>
+<script src="../data/status.js"></script>
+<script src="../data/status-icons.js"></script>
+<script src="../data/jobs.js"></script>
+<script src="../data/perks.js"></script>
+<script src="../data/items.js"></script>
+<script src="../data/enchants.js"></script>
+<script src="../data/recipes.js"></script>
+<script src="../data/monsters.js"></script>
+<script src="../data/dungeons.js"></script>
+<script src="../data/dungeon-art.js"></script>
+<script src="../data/ui-icons.js"></script>
+<script src="../js/core/rng.js"></script>
+<script src="../js/core/state.js"></script>
+<script src="../js/core/save.js"></script>
+<script src="../js/systems/stats.js"></script>
+<script src="../js/systems/perks.js"></script>
+<script src="../js/systems/party.js"></script>
+<script src="../js/systems/items.js"></script>
+<script src="../js/systems/status.js"></script>
+<script src="../js/ui/icons.js"></script>
+<script src="../js/ui/dungeon-art.js"></script>
+<script>
+const lines = [];
+let fails = 0;
+function check(name, ok, extra) { if (!ok) fails++; lines.push((ok ? 'PASS ' : 'FAIL ') + name + (extra ? '  (' + extra + ')' : '')); }
+try {
+  G.town = G.town || { refreshShop() {} };
+  G.items.registerDishes();
+  G.newGame('아린', 'warrior');
+  const hero = G.party.active()[0];
+
+  // ---- 데이터 무결성 ----
+  check('상태이상 29종', Object.keys(DATA.status).length === 29, Object.keys(DATA.status).length);
+  const missingIcon = Object.keys(DATA.status).filter(id => !DATA.statusIcons[id]);
+  check('모든 상태에 SVG 아이콘', missingIcon.length === 0, missingIcon.join(','));
+  const badCure = [];
+  for (const [id, s] of Object.entries(DATA.status)) for (const it of ((s.curedBy || {}).items || [])) if (!DATA.items[it]) badCure.push(id + '→' + it);
+  check('해제 아이템이 모두 존재', badCure.length === 0, badCure.join(','));
+  const badSkill = [];
+  for (const [id, sk] of Object.entries(DATA.skills)) {
+    if (sk.status && !DATA.status[sk.status]) badSkill.push(id);
+    if (sk.inflict && !DATA.status[sk.inflict.id]) badSkill.push(id);
+  }
+  for (const [id, mo] of Object.entries(DATA.monsters)) for (const sk of mo.skills) if (sk.inflict && !DATA.status[sk.inflict.id]) badSkill.push(id);
+  for (const j of Object.values(DATA.jobs)) for (const s of j.skills) if (!DATA.skills[s]) badSkill.push(s);
+  check('스킬/몬스터가 참조하는 상태·스킬 존재', badSkill.length === 0, badSkill.join(','));
+  // 직업 버프는 그 직업만 거는가
+  const wrongGrant = [];
+  for (const j of Object.keys(DATA.jobs)) for (const s of DATA.jobs[j].skills.concat(Object.values(DATA.perks).filter(p => p.job === j && p.unlockSkill).map(p => p.unlockSkill))) {
+    const sk = DATA.skills[s]; if (sk && sk.status && !G.status.canGrant(j, sk.status)) wrongGrant.push(j + ':' + s);
+  }
+  check('직업 스킬 버프 = 해당 직업 전용', wrongGrant.length === 0, wrongGrant.join(','));
+  // 해제 수단 표기 ↔ 실제 아이템·스킬 효과가 일치하는가
+  const cureMismatch = [];
+  const cleans = (c, id) => c === 'all' ? id !== 'exhausted' : Array.isArray(c) && c.includes(id);
+  for (const [id, s] of Object.entries(DATA.status)) {
+    if (s.type !== 'debuff') continue;
+    for (const it of s.curedBy.items || []) if (!cleans((DATA.items[it].use || {}).cleanse, id)) cureMismatch.push(id + ' 아이템 ' + it);
+    for (const j of s.curedBy.jobs || []) {
+      const skills = DATA.jobs[j].skills.concat(Object.values(DATA.perks).filter(p => p.job === j && p.unlockSkill).map(p => p.unlockSkill));
+      if (!skills.some(sk => cleans(DATA.skills[sk].cleanse, id))) cureMismatch.push(id + ' 직업 ' + j);
+    }
+  }
+  check('해제 표기 = 실제 해제 효과', cureMismatch.length === 0, cureMismatch.join(', '));
+  check('재생 물약은 연금술사 전용 레시피', JSON.stringify(DATA.alchemy.regen_potion.onlyJobs) === '["alchemist"]');
+  // 던전 배경
+  const artBad = [];
+  for (const id of Object.keys(DATA.dungeons)) {
+    const art = DATA.dungeonArt[id];
+    if (!art) { artBad.push(id + ' 데이터 없음'); continue; }
+    if (Object.values(art.palette).some(c => !/^#[0-9a-f]{6}$/i.test(c)) || Object.keys(art.palette).length < 11) artBad.push(id + ' 팔레트');
+    for (const v of ['map', 'stage', 'room']) {
+      const svg = G.art.dungeon(id, { variant: v, room: 'boss' });
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      if (!svg.startsWith('<svg') || doc.querySelector('parsererror') || svg.includes('NaN') || svg.includes('undefined')) artBad.push(id + ' ' + v);
+    }
+    if (G.art.dungeon(id, { variant: 'stage', seed: 3 }) !== G.art.dungeon(id, { variant: 'stage', seed: 3 })) artBad.push(id + ' 매번 다른 그림');
+  }
+  check('던전 5곳 × 3종 배경 SVG 정상', artBad.length === 0, artBad.join(', '));
+  const roomIds = Object.keys(DATA.roomTypes).filter(k => k !== 'start');
+  check('방 종류마다 진입 풍경', roomIds.every(k => G.art.PROPS[k] && DATA.roomScenes[k]), roomIds.filter(k => !G.art.PROPS[k] || !DATA.roomScenes[k]).join(','));
+  check('방 풍경이 그림에 들어감', G.art.dungeon('d1', { variant: 'room', room: 'treasure' }).length > G.art.dungeon('d1', { variant: 'stage' }).length);
+  check('방 종류마다 잉크 아이콘', Object.keys(DATA.roomTypes).every(k => DATA.uiIcons[DATA.roomIcon[k]]));
+  check('잉크 아이콘 SVG 정상', Object.keys(DATA.uiIcons).every(k => !new DOMParser().parseFromString(G.icons.ui(k).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'), 'image/svg+xml').querySelector('parsererror')));
+  check('아이콘 SVG 생성', G.icons.status('poison', 28, 3).startsWith('<svg') && G.icons.status('counter').includes('M16 2l12'));
+
+  // ---- 내구도 0 규칙 ----
+  const w = hero.equip.weapon;
+  w.dur = 0.5;  // 내구도 25% 이하 → 능력치 75% 규칙이 이미 적용된 상태와 비교
+  const atkBefore = G.stats.member(hero).atk;
+  const m1 = G.items.wear(hero, 'weapon', 1);
+  check('내구도 0 → 파손 직전 경고', w.broken && w.dur === 0 && /파손 직전/.test(m1), m1);
+  check('파손 직전에도 능력치 유지', G.stats.member(hero).atk === atkBefore, atkBefore + ' vs ' + G.stats.member(hero).atk);
+  const m2 = G.items.wear(hero, 'weapon', 1);
+  check('파손 직전에서 한 번 더 쓰면 소멸', hero.equip.weapon === null && /사라졌다/.test(m2), m2);
+  // 수리하면 살아남는가
+  const a = hero.equip.armor; a.dur = 0; a.broken = true;
+  const r = G.items.repair(a.uid);
+  check('파손 직전 장비 첫 수리 성공(0%)', r.ok && !a.broken && a.dur === a.maxDur && a.maxDur < a.origMaxDur, r.msg);
+  check('수리 후 다음 파괴 확률 7.5%', Math.abs(G.items.repairBreakChance(a, hero) - 0.075) < 1e-9);
+
+  // ---- 보유 표시 ----
+  const drop = G.items.generate(5, { baseId: 'a_plate1', rarity: 'rare' });
+  const own = G.items.ownedInfo(drop);
+  check('같은 기본형 장비 → 보유 중', own.owned && own.count === 1 && own.bestOwner === hero, JSON.stringify(own.compare));
+  check('비교값: 더 좋은 등급이면 ▲', own.rarityDiff > 0 && own.compare.def > 0, 'def ' + own.compare.def);
+  check('처음 보는 장비 → 미보유', !G.items.ownedInfo(G.items.generate(5, { baseId: 'w_staff2' })).owned);
+  check('재료 보유 개수', G.items.ownedInfo({ kind: 'stack', id: 'herb' }).count === 3);
+
+  // ---- 새 상태이상 ----
+  G.status.apply(hero, 'silence', { force: true });
+  check('침묵 → 스킬 사용 불가', !G.status.canUseSkills(hero));
+  G.status.cleanse(hero, DATA.skills.song_valor.cleanse);
+  check('용맹의 노래로 침묵 해제', G.status.canUseSkills(hero));
+  G.status.apply(hero, 'fear', { force: true });
+  let f = 0; for (let i = 0; i < 4000; i++) if (G.status.actionFails(hero)) f++;
+  check('공포 행동 실패 ≈30%', f > 1000 && f < 1400, (f / 40).toFixed(1) + '%');
+  check('반격 자세 40%', (G.status.apply(hero, 'counter', { source: hero }), G.status.counterChance(hero) === 0.4));
+  check('다른 직업은 반격 자세 못 검', !G.status.apply(hero, 'valor', { source: hero }));
+  hero.hp = 50;
+  G.items.add('regen_potion', 1);
+  G.items.use('regen_potion', hero);
+  const hp0 = hero.hp; G.status.tickRoom(hero);
+  check('재생: 방 이동 시 회복', hero.hp > hp0, hp0 + '→' + hero.hp);
+  G.status.apply(hero, 'blind', { force: true });
+  G.items.add('eye_drops', 1); G.items.use('eye_drops', hero);
+  check('안약으로 실명 해제', !G.status.has(hero, 'blind'));
+  G.status.apply(hero, 'freeze', { force: true });
+  check('빙결 속도 감소', G.stats.member(hero).spd < G.stats.member(Object.assign({}, hero, { statuses: [] })).spd);
+} catch (e) { fails++; lines.push('EXCEPTION ' + e.message + '\n' + e.stack); }
+for (const e of window.__errors) { fails++; lines.push('SCRIPT ERROR ' + e); }
+lines.unshift(fails ? `결과: 실패 ${fails}건` : '결과: 모두 통과');
+document.getElementById('out').textContent = lines.join('\n');
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8"><title>던전 배경 미리보기</title>
+<style>
+  body { margin: 0; background: #12141a; color: #ece7da; font-family: sans-serif; }
+  .grid { display: grid; grid-template-columns: repeat(3, 640px); gap: 8px; padding: 8px; }
+  .cell { position: relative; }
+  .cell span { position: absolute; left: 8px; top: 6px; font-size: 14px; background: #0008; padding: 2px 6px; }
+  .cell svg { display: block; }
+</style>
+</head>
+<body>
+<!-- 던전 배경 확인용 페이지: ?room=treasure 처럼 주소 뒤에 붙이면 방 풍경만 모아 볼 수 있음 -->
+<div class="grid" id="grid"></div>
+<script src="../data/dungeons.js"></script>
+<script src="../data/dungeon-art.js"></script>
+<script src="../js/core/rng.js"></script>
+<script src="../js/ui/dungeon-art.js"></script>
+<script>
+  const grid = document.getElementById('grid');
+  const mode = new URLSearchParams(location.search).get('mode') || 'dungeons';
+  const cells = [];
+  if (mode === 'dungeons') {
+    for (const id of Object.keys(DATA.dungeons)) for (const v of ['map', 'stage', 'room'])
+      cells.push([id + ' ' + v, G.art.dungeon(id, { w: 640, h: 360, variant: v, room: 'battle' })]);
+  } else {
+    const ids = Object.keys(DATA.dungeons);
+    G.art.ROOM_TYPES.forEach((room, i) => cells.push([room, G.art.dungeon(ids[i % ids.length], { w: 640, h: 360, variant: 'room', room })]));
+  }
+  grid.innerHTML = cells.map(([t, svg]) => `<div class="cell">${svg}<span>${t}</span></div>`).join('');
+</script>
+</body>
+</html>
